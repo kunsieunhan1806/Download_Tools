@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import io
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -243,6 +245,68 @@ class DownloadTests(unittest.TestCase):
 
         self.assertEqual(result, 0)
         self.assertIn("Hoàn tất: 2 đường dẫn", stdout.getvalue())
+
+
+class LauncherTests(unittest.TestCase):
+    def launcher_environment(self) -> dict[str, str]:
+        environment = os.environ.copy()
+        environment["PIP_NO_INDEX"] = "1"
+        environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
+        environment["PYTHONUTF8"] = "1"
+        return environment
+
+    @unittest.skipUnless(
+        os.name == "nt" and shutil.which("powershell"),
+        "Windows PowerShell is required",
+    )
+    def test_powershell_forwards_url_and_propagates_exit_code(self) -> None:
+        with tempfile.TemporaryDirectory() as working_dir:
+            result = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(TOOL_DIR / "download_drive.ps1"),
+                    "not-a-drive-url",
+                ],
+                cwd=working_dir,
+                env=self.launcher_environment(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn("Lỗi cấu hình", result.stderr)
+        self.assertNotIn("Settings file not found", result.stderr)
+
+    @unittest.skipUnless(os.name == "nt", "Windows cmd.exe is required")
+    def test_batch_forwards_help_and_propagates_success(self) -> None:
+        with tempfile.TemporaryDirectory() as working_dir:
+            result = subprocess.run(
+                [
+                    "cmd.exe",
+                    "/d",
+                    "/c",
+                    "call",
+                    str(TOOL_DIR / "download_drive.bat"),
+                    "--help",
+                ],
+                cwd=working_dir,
+                env=self.launcher_environment(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("usage:", result.stdout.lower())
 
 
 if __name__ == "__main__":
