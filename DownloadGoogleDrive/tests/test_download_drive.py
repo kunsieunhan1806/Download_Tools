@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import gdown
+import requests
 
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
@@ -177,6 +178,30 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(result, 2)
         self.assertIn("Lỗi cấu hình", stderr.getvalue())
 
+    def test_main_rejects_explicit_empty_url_instead_of_using_config(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            config_path = Path(temp_dir) / "settings.ini"
+            config_path.write_text(
+                "[download]\n"
+                f"url = {PUBLIC_FOLDER_URL}\n"
+                "output = downloads\n"
+                "resume = true\n",
+                encoding="utf-8-sig",
+            )
+            stderr = io.StringIO()
+
+            with (
+                patch("download_drive.download_google_drive_folder") as mocked_download,
+                redirect_stderr(stderr),
+            ):
+                result = download_drive.main(
+                    ["--config", str(config_path), ""]
+                )
+
+        self.assertEqual(result, 2)
+        self.assertIn("Lỗi cấu hình", stderr.getvalue())
+        mocked_download.assert_not_called()
+
     def test_main_returns_1_for_gdown_error(self) -> None:
         settings = self.make_settings(Path("downloads").resolve())
         stderr = io.StringIO()
@@ -194,6 +219,25 @@ class DownloadTests(unittest.TestCase):
         self.assertEqual(result, 1)
         self.assertIn("quota exceeded", stderr.getvalue())
         self.assertIn("Anyone with the link", stderr.getvalue())
+
+    def test_main_returns_1_with_drive_guidance_for_requests_error(self) -> None:
+        settings = self.make_settings(Path("downloads").resolve())
+        stderr = io.StringIO()
+
+        with (
+            patch("download_drive.resolve_settings", return_value=settings),
+            patch(
+                "download_drive.download_google_drive_folder",
+                side_effect=requests.ConnectionError("network offline"),
+            ),
+            redirect_stderr(stderr),
+        ):
+            result = download_drive.main([])
+
+        self.assertEqual(result, 1)
+        self.assertIn("network offline", stderr.getvalue())
+        self.assertIn("Anyone with the link", stderr.getvalue())
+        self.assertIn("Lỗi tải Google Drive", stderr.getvalue())
 
     def test_main_returns_130_for_keyboard_interrupt(self) -> None:
         settings = self.make_settings(Path("downloads").resolve())

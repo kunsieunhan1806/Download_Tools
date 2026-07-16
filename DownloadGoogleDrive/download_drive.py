@@ -11,6 +11,7 @@ from typing import Sequence
 from urllib.parse import urlparse
 
 import gdown
+import requests
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -123,7 +124,7 @@ def resolve_settings(
         config_path = script_dir / config_path
 
     values = load_settings(config_path.resolve())
-    url = str(cli_args.url or values["url"]).strip()
+    url = str(values["url"] if cli_args.url is None else cli_args.url).strip()
     output_value = str(cli_args.output or values["output"]).strip()
     resume = bool(values["resume"]) if cli_args.resume is None else bool(cli_args.resume)
 
@@ -174,7 +175,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     except SettingsError as exc:
         print(f"Lỗi cấu hình: {exc}", file=sys.stderr)
         return 2
-    except gdown.DownloadError as exc:
+    except (gdown.DownloadError, requests.RequestException) as exc:
         print(f"Lỗi tải Google Drive: {exc}", file=sys.stderr)
         print(
             "Hãy kiểm tra quyền 'Anyone with the link', kết nối mạng và quota Drive.",
