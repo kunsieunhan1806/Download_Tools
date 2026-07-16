@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import argparse
 import configparser
+import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
 from urllib.parse import urlparse
+
+import gdown
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -132,3 +136,64 @@ def resolve_settings(
         output = script_dir / output
 
     return DownloadSettings(url=url, output=output.resolve(), resume=resume)
+
+
+def configure_console() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+def gdown_output_path(output: Path) -> str:
+    value = str(output.resolve())
+    if value.endswith(os.sep):
+        return value
+    return value + os.sep
+
+
+def download_google_drive_folder(settings: DownloadSettings) -> list[str]:
+    settings.output.mkdir(parents=True, exist_ok=True)
+    files = gdown.download_folder(
+        url=settings.url,
+        output=gdown_output_path(settings.output),
+        resume=settings.resume,
+        use_cookies=False,
+    )
+    return [str(path) for path in files]
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    configure_console()
+    try:
+        settings = resolve_settings(parse_args(argv))
+        print(f"URL: {settings.url}")
+        print(f"Thư mục gốc: {settings.output}")
+        print(f"Tiếp tục/bỏ qua file đã có: {'có' if settings.resume else 'không'}")
+        files = download_google_drive_folder(settings)
+    except SettingsError as exc:
+        print(f"Lỗi cấu hình: {exc}", file=sys.stderr)
+        return 2
+    except gdown.DownloadError as exc:
+        print(f"Lỗi tải Google Drive: {exc}", file=sys.stderr)
+        print(
+            "Hãy kiểm tra quyền 'Anyone with the link', kết nối mạng và quota Drive.",
+            file=sys.stderr,
+        )
+        return 1
+    except KeyboardInterrupt:
+        print(
+            "Đã dừng. File .part được giữ lại để tiếp tục ở lần chạy sau.",
+            file=sys.stderr,
+        )
+        return 130
+    except Exception as exc:
+        print(f"Lỗi không mong đợi: {exc}", file=sys.stderr)
+        return 1
+    print(f"Hoàn tất: {len(files)} đường dẫn được xử lý.")
+    print(f"Kết quả nằm trong: {settings.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

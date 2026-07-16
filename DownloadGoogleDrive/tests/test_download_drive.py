@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import io
+import os
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
+
+import gdown
 
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
@@ -130,6 +136,113 @@ class SettingsTests(unittest.TestCase):
 
             with self.assertRaisesRegex(download_drive.SettingsError, "url"):
                 download_drive.resolve_settings(args, script_dir=root)
+
+
+class DownloadTests(unittest.TestCase):
+    def make_settings(self, output: Path) -> download_drive.DownloadSettings:
+        return download_drive.DownloadSettings(
+            url=PUBLIC_FOLDER_URL,
+            output=output,
+            resume=True,
+        )
+
+    def test_download_uses_named_root_resume_and_no_cookies(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output = Path(temp_dir) / "downloads"
+            settings = self.make_settings(output)
+
+            with patch(
+                "download_drive.gdown.download_folder",
+                return_value=[str(output / "Phàm Nhân Tu Tiên 4K" / "001.mkv")],
+            ) as mocked_download:
+                result = download_drive.download_google_drive_folder(settings)
+
+            self.assertEqual(len(result), 1)
+            self.assertTrue(output.is_dir())
+            kwargs = mocked_download.call_args.kwargs
+            self.assertEqual(kwargs["url"], PUBLIC_FOLDER_URL)
+            self.assertTrue(kwargs["output"].endswith(os.sep))
+            self.assertEqual(Path(kwargs["output"].rstrip("\\/")), output.resolve())
+            self.assertIs(kwargs["resume"], True)
+            self.assertIs(kwargs["use_cookies"], False)
+
+    def test_main_returns_2_for_settings_error(self) -> None:
+        stderr = io.StringIO()
+
+        with redirect_stderr(stderr):
+            result = download_drive.main(["not-a-drive-url"])
+
+        self.assertEqual(result, 2)
+        self.assertIn("Lỗi cấu hình", stderr.getvalue())
+
+    def test_main_returns_1_for_gdown_error(self) -> None:
+        settings = self.make_settings(Path("downloads").resolve())
+        stderr = io.StringIO()
+
+        with (
+            patch("download_drive.resolve_settings", return_value=settings),
+            patch(
+                "download_drive.download_google_drive_folder",
+                side_effect=gdown.DownloadError("quota exceeded"),
+            ),
+            redirect_stderr(stderr),
+        ):
+            result = download_drive.main([])
+
+        self.assertEqual(result, 1)
+        self.assertIn("quota exceeded", stderr.getvalue())
+        self.assertIn("Anyone with the link", stderr.getvalue())
+
+    def test_main_returns_130_for_keyboard_interrupt(self) -> None:
+        settings = self.make_settings(Path("downloads").resolve())
+        stderr = io.StringIO()
+
+        with (
+            patch("download_drive.resolve_settings", return_value=settings),
+            patch(
+                "download_drive.download_google_drive_folder",
+                side_effect=KeyboardInterrupt,
+            ),
+            redirect_stderr(stderr),
+        ):
+            result = download_drive.main([])
+
+        self.assertEqual(result, 130)
+        self.assertIn("file .part", stderr.getvalue().lower())
+
+    def test_main_returns_1_for_unexpected_error(self) -> None:
+        settings = self.make_settings(Path("downloads").resolve())
+        stderr = io.StringIO()
+
+        with (
+            patch("download_drive.resolve_settings", return_value=settings),
+            patch(
+                "download_drive.download_google_drive_folder",
+                side_effect=RuntimeError("boom"),
+            ),
+            redirect_stderr(stderr),
+        ):
+            result = download_drive.main([])
+
+        self.assertEqual(result, 1)
+        self.assertIn("Lỗi không mong đợi: boom", stderr.getvalue())
+
+    def test_main_reports_processed_path_count_on_success(self) -> None:
+        settings = self.make_settings(Path("downloads").resolve())
+        stdout = io.StringIO()
+
+        with (
+            patch("download_drive.resolve_settings", return_value=settings),
+            patch(
+                "download_drive.download_google_drive_folder",
+                return_value=["one.mkv", "two.mkv"],
+            ),
+            redirect_stdout(stdout),
+        ):
+            result = download_drive.main([])
+
+        self.assertEqual(result, 0)
+        self.assertIn("Hoàn tất: 2 đường dẫn", stdout.getvalue())
 
 
 if __name__ == "__main__":
