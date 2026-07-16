@@ -49,6 +49,18 @@
 - Consumes: `settings.ini` section `[download]` with `url: str`, `output: str`, and `resume: bool`; optional CLI arguments supplied as `Sequence[str]`.
 - Produces: `SettingsError`, immutable `DownloadSettings(url: str, output: Path, resume: bool)`, `parse_args(argv)`, `load_settings(config_path)`, `validate_folder_url(url)`, and `resolve_settings(cli_args, script_dir)`.
 
+**Authoritative TDD amendment:** Create `download_drive.py` first only as an
+empty importable scaffold; this adds no production behavior. Before referencing
+the planned API from behavior tests, add a temporary API-surface test that
+computes missing names with `hasattr()` and fails through
+`self.assertEqual(missing, [])`. Run that focused test and record the assertion
+failure, then add neutral stubs solely to satisfy the surface contract. Add each
+behavior test below one at a time and replace only its matching stub with the
+minimal implementation, so every RED is an assertion failure rather than an
+import, `AttributeError`, or `NotImplementedError`. Remove the temporary
+surface test and all neutral stubs during the green/refactor phase; the final
+test file and production module remain exactly the versions shown below.
+
 - [ ] **Step 1: Add the dependency, default settings, and ignore rules**
 
 Create `DownloadGoogleDrive/requirements.txt`:
@@ -82,6 +94,12 @@ tests/__pycache__/
 *.pyc
 *.part
 .idea/
+```
+
+Create the import-only scaffold `DownloadGoogleDrive/download_drive.py`:
+
+```python
+"""Download public Google Drive folders."""
 ```
 
 - [ ] **Step 2: Create the isolated development environment and install the pinned dependency**
@@ -238,15 +256,35 @@ if __name__ == "__main__":
     unittest.main()
 ```
 
-- [ ] **Step 4: Run the tests to verify that the application module is missing**
+- [ ] **Step 4: Verify the first assertion-based RED and continue in micro-cycles**
 
-Run:
+Temporarily add this test to `SettingsTests`, then run only it:
 
-```powershell
-& .\DownloadGoogleDrive\.venv\Scripts\python.exe -m unittest discover -s .\DownloadGoogleDrive\tests -v
+```python
+    def test_required_public_api_is_present(self) -> None:
+        required = {
+            "SettingsError",
+            "DownloadSettings",
+            "parse_args",
+            "load_settings",
+            "validate_folder_url",
+            "resolve_settings",
+        }
+        missing = sorted(name for name in required if not hasattr(download_drive, name))
+        self.assertEqual(missing, [])
 ```
 
-Expected: FAIL during import with `ModuleNotFoundError: No module named 'download_drive'`.
+Run from `DownloadGoogleDrive/tests`:
+
+```powershell
+& ..\.venv\Scripts\python.exe -m unittest test_download_drive.SettingsTests.test_required_public_api_is_present -v
+```
+
+Expected: FAIL through `AssertionError` with the six missing public names. Add
+neutral stubs to make only this surface test green, then add each final behavior
+test from Step 3 one at a time and follow RED -> GREEN as described in the TDD
+amendment. Do not accept collection/import errors as RED evidence. Remove the
+temporary surface test before Step 6 so the final count remains eight.
 
 - [ ] **Step 5: Implement the minimal settings, parser, and validation module**
 
@@ -420,6 +458,14 @@ Expected: the commit contains only the five explicit `DownloadGoogleDrive` paths
 - Consumes: `DownloadSettings` from Task 1 and `gdown.download_folder(url, output, resume, use_cookies)`.
 - Produces: `gdown_output_path(output: Path) -> str`, `download_google_drive_folder(settings: DownloadSettings) -> list[str]`, `configure_console() -> None`, and `main(argv: Sequence[str] | None = None) -> int`.
 
+**Authoritative TDD amendment:** Before adding the behavior tests, add a
+temporary assertion-based API-surface test for `gdown_output_path`,
+`download_google_drive_folder`, `configure_console`, and `main`. Run it to see
+an `AssertionError`, add neutral stubs that make only the surface test green,
+then add the six behavior tests one at a time and minimally replace the
+corresponding stub. Remove the temporary surface test and stubs during
+refactor. Missing-symbol exceptions are not accepted as RED evidence.
+
 - [ ] **Step 1: Add failing tests for the gdown call and all exit-code branches**
 
 Add these imports near the top of `DownloadGoogleDrive/tests/test_download_drive.py`:
@@ -543,16 +589,34 @@ class DownloadTests(unittest.TestCase):
         self.assertIn("Hoàn tất: 2 đường dẫn", stdout.getvalue())
 ```
 
-- [ ] **Step 2: Run only the new test class and verify that it fails**
+- [ ] **Step 2: Verify assertion-based RED before each downloader behavior**
 
-Run from the repository root:
+First add and run this temporary surface test from
+`DownloadGoogleDrive/tests`:
 
-```powershell
-& .\DownloadGoogleDrive\.venv\Scripts\python.exe -m unittest discover -s .\DownloadGoogleDrive\tests -v
+```python
+    def test_downloader_public_api_is_present(self) -> None:
+        required = {
+            "gdown_output_path",
+            "download_google_drive_folder",
+            "configure_console",
+            "main",
+        }
+        missing = sorted(name for name in required if not hasattr(download_drive, name))
+        self.assertEqual(missing, [])
 ```
 
-Expected: FAIL in `DownloadTests` because `download_google_drive_folder` and
-`main` do not exist; the eight Task 1 tests remain green.
+Run:
+
+```powershell
+& ..\.venv\Scripts\python.exe -m unittest test_download_drive.DownloadTests.test_downloader_public_api_is_present -v
+```
+
+Expected: FAIL through `AssertionError` listing the four missing names. Add
+neutral stubs to make the surface test pass, then add each behavior test from
+Step 1 individually and record its assertion-based RED before implementing the
+matching behavior. Remove the temporary test before Step 4; the eight Task 1
+tests must stay green throughout.
 
 - [ ] **Step 3: Add the gdown adapter, console setup, and main function**
 
@@ -660,7 +724,7 @@ Expected: only the Python module and its test file are committed.
 
 **Interfaces:**
 - Consumes: raw launcher arguments, `DownloadGoogleDrive/download_drive.py`, `requirements.txt`, and the default `.venv` interpreter.
-- Produces: `.bat -> .ps1 -> Python` invocation with unchanged arguments and the Python process exit code; `DOWNLOAD_DRIVE_SKIP_INSTALL=1` allows offline launcher tests without changing normal user behavior.
+- Produces: `.bat -> .ps1 -> Python` invocation with unchanged arguments and the Python process exit code. Launcher tests set standard pip environment flags so dependency verification stays offline when the pinned package is already installed.
 
 - [ ] **Step 1: Add failing launcher integration tests**
 
@@ -677,7 +741,8 @@ Add this class before the `if __name__ == "__main__":` block:
 class LauncherTests(unittest.TestCase):
     def launcher_environment(self) -> dict[str, str]:
         environment = os.environ.copy()
-        environment["DOWNLOAD_DRIVE_SKIP_INSTALL"] = "1"
+        environment["PIP_NO_INDEX"] = "1"
+        environment["PIP_DISABLE_PIP_VERSION_CHECK"] = "1"
         environment["PYTHONUTF8"] = "1"
         return environment
 
@@ -767,12 +832,10 @@ if (-not (Test-Path -LiteralPath $Python)) {
     }
 }
 
-if ($env:DOWNLOAD_DRIVE_SKIP_INSTALL -ne "1") {
-    Write-Host "Installing/verifying dependencies..."
-    & $Python -m pip install --disable-pip-version-check -r $Requirements
-    if ($LASTEXITCODE -ne 0) {
-        exit $LASTEXITCODE
-    }
+Write-Host "Installing/verifying dependencies..."
+& $Python -m pip install --disable-pip-version-check -r $Requirements
+if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
 }
 
 & $Python $Script @args
